@@ -9,6 +9,7 @@ fn sift(args: &[&str]) -> Command {
         .env("CODEX_HOME", format!("{FIXTURES}/codex"))
         .env("PI_CODING_AGENT_DIR", format!("{FIXTURES}/pi"))
         .env_remove("PI_CODING_AGENT_SESSION_DIR")
+        .env("SIFT_AGY_DIR", format!("{FIXTURES}/agy"))
         .env("TZ", "UTC")
         .env_remove("NO_COLOR")
         .args(args);
@@ -33,9 +34,9 @@ fn formats_multiline_and_skips_bad_records() {
     let out = stdout(&["-c", "review"]);
     assert_eq!(
         out,
-        "CLAUDE · 2026-10-19 16:02\n\
+        "CLAUDE · 2026-10-19 16:02 · /p\n\
          >>>> go ahead and review the changes and draft a PR\n\n\
-         CLAUDE · 2026-10-20 16:00\n\
+         CLAUDE · 2026-10-20 16:00 · /p\n\
          >>>> review the implementation\n\
          \x20    against our original plan\n\n\
          CLAUDE · unknown time\n\
@@ -74,7 +75,35 @@ fn pi_keeps_typed_text_only() {
     let out = stdout(&["-p", "review"]);
     assert_eq!(
         out,
-        "PI · 2026-10-20 12:00\n>>>> review the pi branch\n     and its tests\n\n"
+        "PI · 2026-10-20 12:00 · /p\n>>>> review the pi branch\n     and its tests\n\n"
+    );
+}
+
+#[test]
+fn agy_reads_history_with_conversation_ids() {
+    let out = stdout(&["-g", "review", "--json"]);
+    let rows: Vec<serde_json::Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            serde_json::json!({
+                "source": "agy",
+                "timestamp": "2026-10-20T17:00:00Z",
+                "session_id": "55555555-5555-5555-5555-555555555555",
+                "cwd": "/p",
+                "text": "review the agy rollout",
+            }),
+            serde_json::json!({
+                "source": "agy",
+                "timestamp": "2026-10-20T17:01:00Z",
+                "session_id": null,
+                "cwd": "/p",
+                "text": "/review",
+            }),
+        ]
     );
 }
 
@@ -89,8 +118,9 @@ fn source_flags_combine_and_default_to_all() {
         labels.dedup();
         labels
     };
-    assert_eq!(labels(&["review"]), ["CLAUDE", "CODEX", "PI"]);
+    assert_eq!(labels(&["review"]), ["CLAUDE", "CODEX", "PI", "AGY"]);
     assert_eq!(labels(&["-c", "-p", "review"]), ["CLAUDE", "PI"]);
+    assert_eq!(labels(&["-g", "-x", "review"]), ["CODEX", "AGY"]);
     assert_eq!(labels(&["-x", "review"]), ["CODEX"]);
 }
 
@@ -101,6 +131,7 @@ fn no_match_exits_1_and_missing_histories_are_not_errors() {
         .env("CLAUDE_CONFIG_DIR", "/nonexistent")
         .env("CODEX_HOME", "/nonexistent")
         .env("PI_CODING_AGENT_DIR", "/nonexistent")
+        .env("SIFT_AGY_DIR", "/nonexistent")
         .assert()
         .code(1)
         .stderr("");
@@ -114,7 +145,9 @@ fn pi_session_dir_override_wins() {
         .code(1);
 }
 
-const NEWEST: [&str; 8] = [
+const NEWEST: [&str; 10] = [
+    "/review",
+    "review the agy rollout",
     "review typed after import",
     "Revisión del \"código\" ✓ REVIEW",
     "review the implementation",
@@ -168,10 +201,13 @@ fn json_lines() {
             "source": "codex",
             "timestamp": "2026-10-19T08:53:20Z",
             "session_id": "33333333-3333-3333-3333-333333333333",
+            "cwd": null,
             "text": "review from history only",
         })
     );
+    assert_eq!(rows[1]["cwd"], "/p");
     assert_eq!(rows[2]["source"], "pi");
+    assert_eq!(rows[2]["cwd"], "/p");
     assert_eq!(rows[2]["text"], "review the pi branch\nand its tests");
     assert_eq!(
         rows[2]["session_id"],

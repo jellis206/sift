@@ -13,7 +13,7 @@ use clap::Parser;
 use output::Format;
 use rank::{Order, TopK};
 use search::Query;
-use sources::{Prompt, claude, codex, pi};
+use sources::{Prompt, agy, claude, codex, pi};
 
 /// Search what you've asked your coding agents.
 #[derive(Parser)]
@@ -38,6 +38,10 @@ struct Cli {
     /// Search Pi
     #[arg(short, long)]
     pi: bool,
+
+    /// Search Antigravity (agy)
+    #[arg(short = 'g', long)]
+    agy: bool,
 
     /// Exclude prompts containing TERM (repeatable)
     #[arg(long = "not", value_name = "TERM")]
@@ -114,7 +118,7 @@ fn run(cli: Cli) -> Result<bool> {
         Ok(())
     };
     // Missing histories are skipped: not every machine has every agent.
-    let every = !(cli.claude || cli.codex || cli.pi);
+    let every = !(cli.claude || cli.codex || cli.pi || cli.agy);
     if every || cli.claude {
         claude::scan(&mut emit)?;
     }
@@ -123,6 +127,9 @@ fn run(cli: Cli) -> Result<bool> {
     }
     if every || cli.pi {
         pi::scan(&mut emit)?;
+    }
+    if every || cli.agy {
+        agy::scan(&mut emit)?;
     }
 
     for prompt in ranked.map(TopK::into_sorted).unwrap_or_default() {

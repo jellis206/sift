@@ -44,7 +44,12 @@ fn print_text(out: &mut impl Write, prompt: &Prompt, query: &Query, color: bool)
         || "unknown time".to_string(),
         |t| t.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string(),
     );
-    writeln!(out, "{head}{} · {when}{reset}", prompt.source.label())?;
+    let dir = prompt
+        .cwd
+        .as_deref()
+        .map(|cwd| format!(" · {}", tilde(cwd)))
+        .unwrap_or_default();
+    writeln!(out, "{head}{} · {when}{dir}{reset}", prompt.source.label())?;
 
     let lines: Vec<&str> = prompt.text.lines().collect();
     let shown: Vec<usize> = if lines.len() <= MAX_LINES {
@@ -74,6 +79,16 @@ fn print_text(out: &mut impl Write, prompt: &Prompt, query: &Query, color: bool)
     writeln!(out)
 }
 
+/// `path` with the home directory shortened to `~`.
+fn tilde(path: &str) -> String {
+    std::env::home_dir()
+        .and_then(|home| {
+            let rest = path.strip_prefix(home.to_str()?)?;
+            (rest.is_empty() || rest.starts_with('/')).then(|| format!("~{rest}"))
+        })
+        .unwrap_or_else(|| path.to_string())
+}
+
 fn clip(line: &str) -> String {
     match line.char_indices().nth(MAX_LINE_CHARS) {
         Some((cut, _)) => format!("{}…", &line[..cut]),
@@ -96,6 +111,7 @@ mod tests {
             source: Source::Pi,
             timestamp: None,
             session_id: None,
+            cwd: Some("/p".into()),
             text: text.join("\n"),
         };
         let query = Query::new(&["review".into()], &[], false);
@@ -103,12 +119,22 @@ mod tests {
         print_text(&mut out, &prompt, &query, false).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "PI · unknown time\n\
+            "PI · unknown time · /p\n\
              >>>> cd somewhere\n\
              \x20    …\n\
              \x20    error: review-pr/SKILL.md\n\
              \x20    … 20 more lines (--json shows all)\n\n"
         );
         assert_eq!(clip(&"é".repeat(301)).chars().count(), 301);
+    }
+
+    #[test]
+    fn home_is_shortened_only_as_a_whole_path_prefix() {
+        let home = std::env::home_dir().unwrap();
+        let home = home.to_str().unwrap();
+        assert_eq!(tilde(home), "~");
+        assert_eq!(tilde(&format!("{home}/dev/sift")), "~/dev/sift");
+        assert_eq!(tilde(&format!("{home}2/dev")), format!("{home}2/dev"));
+        assert_eq!(tilde("/p"), "/p");
     }
 }

@@ -35,7 +35,12 @@ pub fn scan(emit: Emit) -> Result<()> {
 
     for path in super::jsonl_files(&[dir]) {
         let id = super::session_id(&path);
+        let mut first = true;
+        let mut cwd = None;
         super::each_line(&path, &mut |line| {
+            if std::mem::take(&mut first) {
+                cwd = super::header_cwd(line);
+            }
             if !super::maybe_user_message(line) {
                 return Ok(());
             }
@@ -58,6 +63,7 @@ pub fn scan(emit: Emit) -> Result<()> {
                 source: Source::Pi,
                 timestamp: timestamp.as_deref().and_then(super::parse_time),
                 session_id: id.map(str::to_string),
+                cwd: cwd.clone(),
                 text,
             })
         })?;

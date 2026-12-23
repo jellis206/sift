@@ -100,6 +100,7 @@ mod tests {
             source: Source::Claude,
             timestamp: secs.and_then(|s| DateTime::from_timestamp(s, 0)),
             session_id: None,
+            cwd: None,
             text: text.to_string(),
         }
     }

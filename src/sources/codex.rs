@@ -58,7 +58,12 @@ pub fn scan(emit: Emit) -> Result<()> {
         let imported_at = id.and_then(|id| imports.get(id)).copied();
         sessions.extend(id.map(str::to_string));
 
+        let mut first = true;
+        let mut cwd = None;
         super::each_line(&path, &mut |line| {
+            if std::mem::take(&mut first) {
+                cwd = super::header_cwd(line);
+            }
             if !super::maybe_user_message(line) {
                 return Ok(());
             }
@@ -82,6 +87,7 @@ pub fn scan(emit: Emit) -> Result<()> {
                 source: Source::Codex,
                 timestamp,
                 session_id: id.map(str::to_string),
+                cwd: cwd.clone(),
                 text,
             })
         })?;
@@ -103,6 +109,8 @@ pub fn scan(emit: Emit) -> Result<()> {
             source: Source::Codex,
             timestamp: entry.ts.and_then(|ts| DateTime::from_timestamp(ts, 0)),
             session_id: entry.session_id,
+            // history.jsonl doesn't record where the session ran.
+            cwd: None,
             text: entry.text,
         })
     })

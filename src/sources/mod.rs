@@ -1,3 +1,4 @@
+pub mod agy;
 pub mod claude;
 pub mod codex;
 pub mod pi;
@@ -16,6 +17,7 @@ pub enum Source {
     Claude,
     Codex,
     Pi,
+    Agy,
 }
 
 impl Source {
@@ -24,6 +26,7 @@ impl Source {
             Source::Claude => "CLAUDE",
             Source::Codex => "CODEX",
             Source::Pi => "PI",
+            Source::Agy => "AGY",
         }
     }
 }
@@ -35,6 +38,8 @@ pub struct Prompt {
     pub source: Source,
     pub timestamp: Option<DateTime<Utc>>,
     pub session_id: Option<String>,
+    /// Directory the session ran in.
+    pub cwd: Option<String>,
     pub text: String,
 }
 
@@ -71,6 +76,56 @@ fn each_line(path: &Path, on_line: &mut dyn FnMut(&[u8]) -> Result<()>) -> Resul
             Err(e) => return skip(e),
         }
     }
+}
+
+/// One line of a prompt-history file, the format Claude Code and Antigravity
+/// share; other fields are ignored.
+#[derive(Deserialize)]
+struct HistoryEntry {
+    display: String,
+    timestamp: Option<i64>,
+    #[serde(rename = "sessionId", alias = "conversationId")]
+    session_id: Option<String>,
+    #[serde(rename = "project", alias = "workspace")]
+    cwd: Option<String>,
+}
+
+/// The first line of a Codex or Pi session file, which records where the
+/// session ran. Codex nests it in `payload`.
+#[derive(Deserialize)]
+struct SessionHeader {
+    cwd: Option<String>,
+    payload: Option<HeaderPayload>,
+}
+
+#[derive(Deserialize)]
+struct HeaderPayload {
+    cwd: Option<String>,
+}
+
+fn header_cwd(line: &[u8]) -> Option<String> {
+    let header: SessionHeader = serde_json::from_slice(line).ok()?;
+    header.cwd.or_else(|| header.payload?.cwd)
+}
+
+/// Streams prompts from the history file at `path`. Malformed records and
+/// empty prompts are skipped.
+fn scan_history(path: &Path, source: Source, emit: Emit) -> Result<()> {
+    each_line(path, &mut |line| {
+        let Ok(entry) = serde_json::from_slice::<HistoryEntry>(line) else {
+            return Ok(());
+        };
+        if entry.display.trim().is_empty() {
+            return Ok(());
+        }
+        emit(Prompt {
+            source,
+            timestamp: entry.timestamp.and_then(DateTime::from_timestamp_millis),
+            session_id: entry.session_id,
+            cwd: entry.cwd,
+            text: entry.display,
+        })
+    })
 }
 
 /// `.jsonl` files under `dirs` (recursively), ordered by file name. Both
@@ -162,6 +217,18 @@ mod tests {
         assert!(!is_injected("review <b>this</b>"));
         assert!(!is_injected("<- arrow first"));
         assert!(!is_injected("<3 thanks"));
+    }
+
+    #[test]
+    fn header_cwd_top_level_or_in_payload() {
+        let cwd = Some("/p".to_string());
+        assert_eq!(header_cwd(br#"{"type":"session","cwd":"/p"}"#), cwd);
+        assert_eq!(
+            header_cwd(br#"{"type":"session_meta","payload":{"cwd":"/p"}}"#),
+            cwd
+        );
+        assert_eq!(header_cwd(br#"{"type":"message","payload":{}}"#), None);
+        assert_eq!(header_cwd(b"not json"), None);
     }
 
     #[test]
